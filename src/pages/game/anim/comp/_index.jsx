@@ -635,8 +635,8 @@ function CombatOverlay({ frame, showHitboxes, showHurtboxes }) {
             onPointerMove={(event) => showTooltip(event, "Hurtbox", box)}
             onPointerLeave={() => setHovered(null)}
           >
-            <rect x={origin.x + box.x - box.width / 2} y={origin.y + box.y - box.height / 2} width={box.width} height={box.height} rx="4" fill="rgba(34,211,238,.18)" stroke="#22d3ee" strokeWidth="3" vectorEffect="non-scaling-stroke" />
-            <rect x={origin.x + box.x - box.width / 2 - 8} y={origin.y + box.y - box.height / 2 - 8} width={box.width + 16} height={box.height + 16} rx="10" fill="transparent" stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" />
+            <rect x={origin.x + box.x - box.width / 2} y={origin.y + box.y - box.height / 2} width={box.width} height={box.height} rx={Math.min(box.width, box.height) / 2} fill="rgba(34,211,238,.18)" stroke="#22d3ee" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+            <rect x={origin.x + box.x - box.width / 2 - 8} y={origin.y + box.y - box.height / 2 - 8} width={box.width + 16} height={box.height + 16} rx={Math.min(box.width, box.height) / 2 + 8} fill="transparent" stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" />
             <text className="pointer-events-none" x={origin.x + box.x} y={origin.y + box.y - box.height / 2 - 6} textAnchor="middle" fill="#67e8f9" fontSize="14" fontWeight="900">{box.name}</text>
           </g>
         ))}
@@ -648,8 +648,8 @@ function CombatOverlay({ frame, showHitboxes, showHurtboxes }) {
             onPointerMove={(event) => showTooltip(event, "Hitbox", box)}
             onPointerLeave={() => setHovered(null)}
           >
-            <ellipse cx={(box.originX ?? origin.x) + box.x} cy={(box.originY ?? origin.y) + box.y} rx={box.radiusX} ry={box.radiusY} fill="rgba(248,113,113,.2)" stroke={box.active ? "#fb7185" : "#f59e0b"} strokeWidth="3" strokeDasharray={box.active ? undefined : "8 5"} vectorEffect="non-scaling-stroke" />
-            <ellipse cx={(box.originX ?? origin.x) + box.x} cy={(box.originY ?? origin.y) + box.y} rx={box.radiusX + 8} ry={box.radiusY + 8} fill="transparent" stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" />
+            <rect x={(box.originX ?? origin.x) + box.x - box.radiusX} y={(box.originY ?? origin.y) + box.y - box.radiusY} width={box.radiusX * 2} height={box.radiusY * 2} rx={Math.min(box.radiusX, box.radiusY)} fill="rgba(248,113,113,.2)" stroke={box.active ? "#fb7185" : "#f59e0b"} strokeWidth="3" strokeDasharray={box.active ? undefined : "8 5"} vectorEffect="non-scaling-stroke" />
+            <rect x={(box.originX ?? origin.x) + box.x - box.radiusX - 8} y={(box.originY ?? origin.y) + box.y - box.radiusY - 8} width={box.radiusX * 2 + 16} height={box.radiusY * 2 + 16} rx={Math.min(box.radiusX, box.radiusY) + 8} fill="transparent" stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" />
             <text className="pointer-events-none" x={(box.originX ?? origin.x) + box.x} y={(box.originY ?? origin.y) + box.y + 4} textAnchor="middle" fill="#fff" fontSize="13" fontWeight="900">{index + 1}</text>
           </g>
         ))}

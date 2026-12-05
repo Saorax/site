@@ -330,7 +330,7 @@ function transitionStepText(step, { airDrift, hold, instant, direction, airJump,
 }
 
 function ComboSteps(props) {
-  const { jumpTick, approach, momentum, moveLabel } = props;
+  const { jumpTick, approach, momentum, gcStart, moveLabel } = props;
   const steps = comboStepList(props);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -361,6 +361,11 @@ function ComboSteps(props) {
       {(momentum === "run" || momentum === "dash") && (
         <Pill tone="amber" className="py-1" title={momentum === "dash" ? "Dash into the first move and press it on the dash's first frame: the dash's speed carries into the attack and makes this combo true at more damage values than from standing" : "Run into the first move: the running speed carries into the attack and makes this combo true at more damage values than from standing"}>
           {momentum === "dash" ? "dash into it" : "run into it"}
+        </Pill>
+      )}
+      {typeof gcStart === "number" && (
+        <Pill tone="amber" className="py-1" title="Jump, dodge and gravity cancel straight into the first move from the floor: it starts in the air and the attacker is still airborne when it ends, which makes this combo true at more damage values than from standing">
+          gravity cancel into it
         </Pill>
       )}
     </div>
@@ -493,7 +498,7 @@ function comboSummary(combo, focusHeroId) {
     throwMix ? `hold back while throwing for some stances (${rangeText(backRanges)})` : "",
     charges.length ? `${chargeText(charges)}${charges.length === 1 && rangeText(charges[0].ranges) === rangeText(ranges) ? "" : " (some stances)"}` : "",
   ].filter(Boolean);
-  const steps = { start: combo.start, mode: combo.mode, airDrift: best?.airDrift, jumpTick: best?.jumpTick, approach: best?.approach, momentum: best?.momentum, first: combo.first, heldDirection: best?.heldDirection, transition: best?.transition, hold: best?.hold, instant: best?.instant, direction: best?.direction, airJump: best?.airJump, reverse: best?.backTap ? "tap" : best?.reverse, dodgeWait: best?.dodgeWait, second: combo.second, throwHeld: throwMix ? undefined : backRanges.length ? "back" : best?.throwHeld, chain: combo.chain, links: best?.steps };
+  const steps = { start: combo.start, mode: combo.mode, airDrift: best?.airDrift, jumpTick: best?.jumpTick, approach: best?.approach, momentum: best?.momentum, gcStart: best?.gcStart, first: combo.first, heldDirection: best?.heldDirection, transition: best?.transition, hold: best?.hold, instant: best?.instant, direction: best?.direction, airJump: best?.airJump, reverse: best?.backTap ? "tap" : best?.reverse, dodgeWait: best?.dodgeWait, second: combo.second, throwHeld: throwMix ? undefined : backRanges.length ? "back" : best?.throwHeld, chain: combo.chain, links: best?.steps };
   return { holders, ranges, leeway, best, groups, everyone, defenseSpan, details, steps };
 }
 
@@ -1152,13 +1157,13 @@ function BoxOverlay({ boxes, box }) {
   return (
     <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       {boxes.target && (
-        <rect x={boxes.target.x - boxes.target.width / 2} y={boxes.target.y - boxes.target.height / 2} width={boxes.target.width} height={boxes.target.height} rx={boxes.target.width / 2} fill="rgba(250,204,21,.14)" stroke="#facc15" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+        <rect x={boxes.target.x - boxes.target.width / 2} y={boxes.target.y - boxes.target.height / 2} width={boxes.target.width} height={boxes.target.height} rx={Math.min(boxes.target.width, boxes.target.height) / 2} fill="rgba(250,204,21,.14)" stroke="#facc15" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
       )}
       {(boxes.hurt || []).map((entry, index) => (
-        <rect key={`hurt-${index}`} x={entry.x - entry.width / 2} y={entry.y - entry.height / 2} width={entry.width} height={entry.height} rx={entry.width / 2} fill="rgba(34,211,238,.14)" stroke="#22d3ee" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+        <rect key={`hurt-${index}`} x={entry.x - entry.width / 2} y={entry.y - entry.height / 2} width={entry.width} height={entry.height} rx={Math.min(entry.width, entry.height) / 2} fill="rgba(34,211,238,.14)" stroke="#22d3ee" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
       ))}
       {(boxes.hit || []).map((entry, index) => (
-        <ellipse key={`hit-${index}`} cx={entry.x} cy={entry.y} rx={entry.rx} ry={entry.ry} fill="rgba(248,113,113,.25)" stroke="#fb7185" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+        <rect key={`hit-${index}`} x={entry.x - entry.rx} y={entry.y - entry.ry} width={entry.rx * 2} height={entry.ry * 2} rx={Math.min(entry.rx, entry.ry)} fill="rgba(248,113,113,.25)" stroke="#fb7185" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
       ))}
     </svg>
   );
@@ -1214,6 +1219,7 @@ function ComboPlayer({ play, onClose }) {
           ...(typeof setup.jumpTick === "number" ? { approach: "jump", jumpTick: setup.jumpTick } : {}),
           ...(setup.approach === "run" ? { approach: "run" } : {}),
           ...(setup.momentum === "run" || setup.momentum === "dash" ? { momentum: setup.momentum, ...(setup.momentum === "dash" ? { momentumDelay: Number(setup.momentumDelay) || 0 } : {}) } : {}),
+          ...(typeof setup.gcStart === "number" ? { gcStart: setup.gcStart } : {}),
           ...(setup.transition && !combo.chain ? { transitions: [setup.transition] } : {}),
           ...(targetHeroId && targetHeroId !== 3 ? { targetHeroId } : {}),
           ...(targetDefense ? { targetDefense } : {}),
@@ -1224,7 +1230,7 @@ function ComboPlayer({ play, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [heroId, targetHeroId, targetDefense, combo.mode, combo.first, combo.second, (combo.chain || []).join(">"), damage, holder.strength, holder.dexterity, holder.speed, holder.transition, holder.airStart, holder.airDrift, holder.jumpTick, holder.approach, holder.momentum, holder.momentumDelay, holder.distance, holder.heldDirection, holder.setups, attempt]);
+  }, [heroId, targetHeroId, targetDefense, combo.mode, combo.first, combo.second, (combo.chain || []).join(">"), damage, holder.strength, holder.dexterity, holder.speed, holder.transition, holder.airStart, holder.airDrift, holder.jumpTick, holder.approach, holder.momentum, holder.momentumDelay, holder.gcStart, holder.distance, holder.heldDirection, holder.setups, attempt]);
 
   const timeline = useMemo(() => {
     const data = state.data;
@@ -1249,7 +1255,8 @@ function ComboPlayer({ play, onClose }) {
     };
     const lastPart = parts[parts.length - 1];
     const total = lastPart.start + Number(lastPart.frames[lastPart.frames.length - 1].tick ?? 0) + 1;
-    const frames = [];
+    const leadFrames = Array.isArray(data.leadIn?.frames) ? data.leadIn.frames.filter((frame) => frame.svg) : [];
+    const frames = [...leadFrames];
     for (let value = 0; value < total; value += 1) {
       const part = parts.filter((entry) => entry.start <= value).pop() || parts[0];
       frames.push(pick(part.frames, value - part.start));
@@ -1277,6 +1284,8 @@ function ComboPlayer({ play, onClose }) {
     return {
       frames,
       box,
+      lead: leadFrames.length,
+      leadKind: data.leadIn?.kind,
       startTick,
       endTick: Number(data.firstEndTick ?? 0),
       firstHitTicks,
@@ -1299,20 +1308,23 @@ function ComboPlayer({ play, onClose }) {
   const frame = timeline?.frames[Math.min(tick, (timeline?.frames.length || 1) - 1)];
   const svg = useMemo(() => svgWithViewBox(frame?.svg, timeline?.box), [frame, timeline?.box]);
   const verdict = state.data?.verdict;
-  const chainIndex = timeline && Array.isArray(state.data?.chain) ? timeline.linkStarts.filter((value) => value <= tick).length : 0;
-  const chainStep = timeline?.steps && chainIndex < timeline.steps.length && tick >= (chainIndex === 0 ? timeline.endTick : timeline.partEnds[chainIndex] + 1) ? timeline.steps[chainIndex] : null;
+  const at = tick - (timeline?.lead || 0);
+  const chainIndex = timeline && Array.isArray(state.data?.chain) ? timeline.linkStarts.filter((value) => value <= at).length : 0;
+  const chainStep = timeline?.steps && chainIndex < timeline.steps.length && at >= (chainIndex === 0 ? timeline.endTick : timeline.partEnds[chainIndex] + 1) ? timeline.steps[chainIndex] : null;
   const phase = !timeline
     ? ""
+    : at < 0
+      ? (timeline.leadKind === "gc" ? "jump > gravity cancel" : timeline.leadKind === "run" ? "run" : timeline.leadKind === "dash" ? "dash" : "jump")
     : chainStep
       ? transitionLabel(chainStep.transition || "link", chainStep.hold, chainStep.instant, chainStep.direction, chainStep.airJump, chainStep.backTap ? "tap" : chainStep.reverse, chainStep.dodgeWait)
     : chainIndex > 1
       ? moveLabel(state.data.chain[chainIndex - 1])
-    : tick < timeline.endTick
+    : at < timeline.endTick
       ? `${combo.mode === "split" ? "split " : ""}${moveLabel(combo.first)}`
-      : tick < timeline.startTick
+      : at < timeline.startTick
         ? transitionLabel(verdict?.transition && verdict.transition !== "throw" ? verdict.transition : "link", verdict?.hold, verdict?.instant, verdict?.direction, verdict?.airJump ?? holder.airJump, (verdict?.backTap ?? holder.backTap) ? "tap" : verdict?.reverse ?? holder.reverse, verdict?.dodgeWait ?? holder.dodgeWait)
         : moveLabel(combo.second);
-  const stunned = timeline && tick < timeline.freeTick;
+  const stunned = timeline && at < timeline.freeTick;
   const markers = timeline?.steps ? [
     ...timeline.firstHitTicks.map((value) => [value, "bg-amber-400", "First hit"]),
     [timeline.endTick, "bg-slate-300", "First move ends"],
@@ -1342,6 +1354,7 @@ function ComboPlayer({ play, onClose }) {
               jumpTick={holder.jumpTick}
               approach={holder.approach}
               momentum={holder.momentum}
+              gcStart={holder.gcStart}
               first={combo.first}
               heldDirection={verdict?.heldDirection ?? holder.heldDirection}
               transition={verdict?.transition || holder.transition}
@@ -1412,7 +1425,7 @@ function ComboPlayer({ play, onClose }) {
                     key={`${label}-${value}`}
                     title={`${label} (frame ${value})`}
                     className={classes("absolute -top-0.5 h-3 w-1 -translate-x-1/2 rounded-sm", color)}
-                    style={{ left: `${(value / Math.max(1, timeline.frames.length - 1)) * 100}%` }}
+                    style={{ left: `${((value + timeline.lead) / Math.max(1, timeline.frames.length - 1)) * 100}%` }}
                   />
                 ))}
               </div>
@@ -1432,7 +1445,7 @@ function ComboPlayer({ play, onClose }) {
                 onChange={(value) => setSpeed(Number(value))}
                 options={[1, 0.5, 0.25, 0.1].map((value) => ({ value: String(value), label: `${value}×` }))}
               />
-              <Pill className="py-1.5 tabular-nums">Frame {tick}</Pill>
+              <Pill className="py-1.5 tabular-nums">Frame {at}</Pill>
               <Toggle label="Hitboxes" checked={showBoxes} onChange={(checked) => { setShowBoxes(checked); writeShowBoxes(checked); }} />
               <SelectInput
                 label="Damage"
