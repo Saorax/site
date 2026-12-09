@@ -22,6 +22,9 @@ const CHASE_DIRECTIONS = {
   up: "up",
   forwardDown: "down-forward",
   down: "down",
+  back: "back",
+  backUp: "up-back",
+  backDown: "down-back",
 };
 const STAT_KEYS = [
   ["strength", "STR"],
@@ -293,7 +296,7 @@ function baseTransitionLabel(transition, hold, instant, direction, airJump) {
   if (transition === "chase" && CHASE_DIRECTIONS[direction]) return `${airJump ? (Number(hold) > 0 ? `jump, wait ${hold}, ` : "jump, ") : ""}chase dodge ${CHASE_DIRECTIONS[direction]}`;
   if (transition === "dashjump" && Number(hold) > 0) return `dash (dodge down-forward), wait ${hold}, jump`;
   if (transition === "jump" && instant) return "jump + attack together";
-  if (transition === "gc") return `${airJump ? "jump, " : ""}${Number(hold) > 0 ? `gravity cancel, dodge after ${hold} frames` : "gravity cancel"}${direction === "forwardDown" ? " (dodge down-forward)" : direction === "down" ? " (dodge down)" : ""}`;
+  if (transition === "gc") return `${airJump ? "jump, " : ""}${Number(hold) > 0 ? `gravity cancel, dodge after ${hold} frames` : "gravity cancel"}${CHASE_DIRECTIONS[direction] ? ` (dodge ${CHASE_DIRECTIONS[direction]})` : ""}`;
   return TRANSITIONS[transition] || transition;
 }
 
