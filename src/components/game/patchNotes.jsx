@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { host } from '../../stuff';
 import { StatMiniLine } from './stanceStats';
 
@@ -90,55 +90,228 @@ function DeltaChip({ delta, verdict }) {
   return <span className={`ml-1.5 rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px] ${style.text}`}>{delta > 0 ? '+' : ''}{delta}</span>;
 }
 
-function HitboxDiagram({ hitbox }) {
-  const windows = (hitbox?.windows || []).slice(0, 4);
+const HURTBOX = { w: 72.5, h: 80 };
+const hitboxFrameCache = new Map();
+
+function hitboxFrameUrl(frame, cast) {
+  if (!frame?.animation || !frame?.power || !Number.isFinite(Number(frame?.hero))) return '';
+  const query = new URLSearchParams({ animation: frame.animation, power: frame.power, target: frame.target || frame.power, hero: String(frame.hero), cast: String(cast) });
+  return `${host}/game/animations/hitbox-frame?${query}`;
+}
+
+function useInView(ref) {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !ref.current) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setSeen(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: '300px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  return seen;
+}
+
+function useHitboxFrame(url) {
+  const [state, setState] = useState({ url: '', frame: null, loading: false });
+  useEffect(() => {
+    if (!url) return undefined;
+    let cancelled = false;
+    let request = hitboxFrameCache.get(url);
+    if (!request) {
+      request = fetch(url)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => (data?.found && data.svg ? { ...data, href: URL.createObjectURL(new Blob([data.svg], { type: 'image/svg+xml' })) } : null))
+        .catch(() => null);
+      hitboxFrameCache.set(url, request);
+    }
+    setState((current) => ({ url, frame: current.url === url ? current.frame : null, loading: true }));
+    request.then((frame) => {
+      if (!cancelled) setState({ url, frame, loading: false });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+  return state.url === url ? state : { url, frame: null, loading: !!url };
+}
+
+function gridStep(span) {
+  if (span > 900) return 200;
+  if (span > 450) return 100;
+  if (span > 220) return 50;
+  return 25;
+}
+
+function boxArea(boxes) {
+  return boxes.reduce((total, box) => total + Math.PI * box.w * box.h, 0);
+}
+
+const sameBox = (left, right) => !!left && !!right && JSON.stringify(left) === JSON.stringify(right);
+
+const shapeStyles = {
+  before: { stroke: 'stroke-rose-400', fill: 'fill-rose-500/15', text: 'fill-rose-200', marker: 'fill-rose-400' },
+  after: { stroke: 'stroke-emerald-300', fill: 'fill-emerald-500/20', text: 'fill-emerald-100', marker: 'fill-emerald-300' },
+  same: { stroke: 'stroke-slate-500', fill: 'fill-slate-400/10', text: 'fill-slate-400', marker: 'fill-slate-500' },
+};
+
+function HitboxShapes({ boxes, kind, unit, labels }) {
+  const before = kind === 'before';
+  const { stroke, fill, text } = shapeStyles[kind];
+  return boxes.map((box, index) => (
+    <g key={`${kind}-${index}`}>
+      {box.to && (
+        <>
+          <rect x={box.to.x - box.to.w} y={box.to.y - box.to.h} width={box.to.w * 2} height={box.to.h * 2} rx={Math.min(box.to.w, box.to.h)} className={`fill-transparent ${stroke}`} strokeOpacity={0.55} strokeWidth={unit * 0.8} strokeDasharray={`${unit * 2} ${unit * 2}`} />
+          <line x1={box.x} y1={box.y} x2={box.to.x} y2={box.to.y} className={stroke} strokeWidth={unit} markerEnd={`url(#hb-arrow-${kind})`} />
+        </>
+      )}
+      <rect x={box.x - box.w} y={box.y - box.h} width={box.w * 2} height={box.h * 2} rx={Math.min(box.w, box.h)} className={`${fill} ${stroke}`} strokeWidth={unit * (before ? 1.2 : 1.6)} strokeDasharray={before ? `${unit * 4} ${unit * 2.5}` : undefined} />
+      {labels && <text x={box.x} y={box.y + unit * 3.5} textAnchor="middle" fontSize={unit * 10} fontWeight="900" className={text}>{box.label}</text>}
+    </g>
+  ));
+}
+
+function ValueChange({ before, after, suffix = '' }) {
+  if (before === undefined && after === undefined) return <span className="text-slate-600">-</span>;
+  if (before === undefined) return <span className="text-emerald-200">{after}{suffix}</span>;
+  if (after === undefined) return <span className="text-rose-300 line-through">{before}{suffix}</span>;
+  if (before === after) return <span className="text-slate-400">{after}{suffix}</span>;
+  return <span><span className="text-rose-300">{before}</span><span className="text-slate-500"> → </span><span className="font-bold text-emerald-200">{after}{suffix}</span></span>;
+}
+
+const boxText = (box) => (box ? `${box.w}×${box.h}${box.to ? ` → ${box.to.w}×${box.to.h}` : ''}` : undefined);
+const centerText = (box) => (box ? `${box.x}, ${box.y}${box.to ? ` → ${box.to.x}, ${box.to.y}` : ''}` : undefined);
+
+function HitboxDiagram({ hitbox, compareUrl }) {
+  const windows = hitbox?.windows || [];
+  const [selected, setSelected] = useState(windows.length > 1 ? 'all' : 0);
+  const [mode, setMode] = useState('both');
+  const [showLegend, setShowLegend] = useState(true);
+  const root = useRef(null);
+  const visible = useInView(root);
+  const frameWindow = selected === 'all' ? windows[0] : windows[selected] || windows[0];
+  const frameRef = hitbox?.frame;
+  const { frame: legendFrame, loading: legendLoading } = useHitboxFrame(visible && showLegend && frameWindow ? hitboxFrameUrl(frameRef, frameWindow.index) : '');
   if (!windows.length) return null;
-  const all = windows.flatMap((window) => [...window.before, ...window.after]);
-  const minX = Math.min(0, ...all.map((box) => box.x - box.w)) - 20;
-  const maxX = Math.max(0, ...all.map((box) => box.x + box.w)) + 20;
-  const minY = Math.min(0, ...all.map((box) => box.y - box.h)) - 20;
-  const maxY = Math.max(0, ...all.map((box) => box.y + box.h)) + 20;
+  const shown = selected === 'all' ? windows : [windows[selected] || windows[0]];
+  const labelled = (window, side, keep) => window[side]
+    .map((box, index) => ({ ...box, index, label: selected === 'all' ? `${window.index + 1}` : Math.max(window.before.length, window.after.length) > 1 ? `${index + 1}` : '' }))
+    .filter((box) => keep(sameBox(window.before[box.index], window.after[box.index])));
+  const before = shown.flatMap((window) => labelled(window, 'before', (same) => !same));
+  const after = shown.flatMap((window) => labelled(window, 'after', (same) => !same));
+  const same = shown.flatMap((window) => labelled(window, 'after', (same) => same));
+  const extents = windows.flatMap((window) => [...window.before, ...window.after]).flatMap((box) => (box.to ? [box, box.to] : [box]));
+  const art = showLegend && legendFrame ? {
+    minX: Math.max(-250, legendFrame.viewBox.x - legendFrame.origin.x),
+    maxX: Math.min(250, legendFrame.viewBox.x + legendFrame.viewBox.width - legendFrame.origin.x),
+    minY: Math.max(-250, legendFrame.viewBox.y - legendFrame.origin.y),
+    maxY: Math.min(250, legendFrame.viewBox.y + legendFrame.viewBox.height - legendFrame.origin.y),
+  } : { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+  const minX = Math.min(-HURTBOX.w - 25, art.minX, ...extents.map((box) => box.x - box.w - 25));
+  const maxX = Math.max(HURTBOX.w + 25, art.maxX, ...extents.map((box) => box.x + box.w + 25));
+  const minY = Math.min(-HURTBOX.h - 25, art.minY, ...extents.map((box) => box.y - box.h - 25));
+  const maxY = Math.max(HURTBOX.h + 25, art.maxY, ...extents.map((box) => box.y + box.h + 25));
   const width = maxX - minX;
   const height = maxY - minY;
-  const shape = (box, index, kind) => (
-    <rect
-      key={`${kind}-${index}`}
-      x={box.x - box.w}
-      y={box.y - box.h}
-      width={box.w * 2}
-      height={box.h * 2}
-      rx={Math.min(box.w, box.h)}
-      className={kind === 'before' ? 'fill-rose-500/15 stroke-rose-400' : 'fill-emerald-500/15 stroke-emerald-300'}
-      strokeWidth={Math.max(width, height) / (kind === 'before' ? 110 : 160)}
-      strokeDasharray={kind === 'before' ? `${Math.max(width, height) / 60}` : undefined}
-    />
-  );
+  const unit = Math.max(width, height) / 240;
+  const step = gridStep(Math.max(width, height));
+  const gridX = [];
+  for (let x = Math.ceil(minX / step) * step; x <= maxX; x += step) gridX.push(x);
+  const gridY = [];
+  for (let y = Math.ceil(minY / step) * step; y <= maxY; y += step) gridY.push(y);
+  const areaBefore = boxArea(windows.flatMap((window) => window.before));
+  const areaAfter = boxArea(windows.flatMap((window) => window.after));
+  const areaChange = areaBefore > 0 ? Math.round(((areaAfter - areaBefore) / areaBefore) * 100) : null;
+  const rows = shown.flatMap((window) => {
+    const count = Math.max(window.before.length, window.after.length);
+    return Array.from({ length: count }, (_, index) => ({ key: `${window.index}-${index}`, window: window.index + 1, box: count > 1 ? index + 1 : null, before: window.before[index], after: window.after[index], same: sameBox(window.before[index], window.after[index]) }));
+  });
+  const total = hitbox.count || windows.length;
+  const chip = (active) => `rounded-md border px-2 py-0.5 text-[11px] font-bold ${active ? 'border-blue-400 bg-blue-500/20 text-blue-100' : 'border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200'}`;
   return (
-    <div className="mt-2 ml-5">
-      <div className="flex flex-wrap gap-2">
-        {windows.map((window) => (
-          <figure key={window.index} className="rounded-lg border border-slate-700 bg-slate-950 p-1.5">
-            <svg viewBox={`${minX} ${minY} ${width} ${height}`} className="h-28 w-40" role="img" aria-label={`Hitbox in hit window ${window.index + 1}, before and after`}>
-              <line x1={minX} x2={maxX} y1={0} y2={0} className="stroke-slate-800" strokeWidth={Math.max(width, height) / 300} />
-              <line x1={0} x2={0} y1={minY} y2={maxY} className="stroke-slate-800" strokeWidth={Math.max(width, height) / 300} />
-              {window.before.map((box, index) => shape(box, index, 'before'))}
-              {window.after.map((box, index) => shape(box, index, 'after'))}
-              <circle cx={0} cy={0} r={Math.max(width, height) / 70} className="fill-slate-300" />
-            </svg>
-            <figcaption className="text-center text-[10px] text-slate-500">hit window {window.index + 1}</figcaption>
-          </figure>
+    <div ref={root} className="mt-2 ml-5 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+      <div className="flex flex-wrap items-center gap-1">
+        {windows.length > 1 && <button type="button" className={chip(selected === 'all')} onClick={() => setSelected('all')}>All changed</button>}
+        {windows.map((window, index) => (
+          <button key={window.index} type="button" className={chip(selected === index)} onClick={() => setSelected(index)}>
+            Hit {window.index + 1}{total > 1 ? <span className="font-normal opacity-60"> / {total}</span> : null}
+          </button>
         ))}
+        {frameRef && (
+          <button type="button" className={`ml-auto ${chip(showLegend)}`} onClick={() => setShowLegend((value) => !value)} aria-pressed={showLegend}>Legend</button>
+        )}
+        <span className={`${frameRef ? '' : 'ml-auto '}inline-flex overflow-hidden rounded-md border border-slate-700 text-[11px]`}>
+          {[['before', 'Before'], ['both', 'Both'], ['after', 'After']].map(([value, label]) => (
+            <button key={value} type="button" onClick={() => setMode(value)} className={`px-2 py-0.5 font-bold ${mode === value ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}>{label}</button>
+          ))}
+        </span>
       </div>
-      <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-slate-500">
-        <span><span className="text-rose-300">- - -</span> before</span>
-        <span><span className="text-emerald-300">▬</span> after</span>
-        <span><span className="text-slate-300">●</span> legend's center, facing right</span>
+      <div className="mt-2 flex flex-wrap items-start gap-3">
+        <svg viewBox={`${minX} ${minY} ${width} ${height}`} className="h-auto max-h-72 w-full max-w-sm shrink-0 rounded-md bg-slate-950" role="img" aria-label={`Hitbox ${mode === 'both' ? 'before and after' : mode} this patch`}>
+          <defs>
+            {['before', 'after', 'same'].map((kind) => (
+              <marker key={kind} id={`hb-arrow-${kind}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" className={shapeStyles[kind].marker} />
+              </marker>
+            ))}
+          </defs>
+          {gridX.map((x) => <line key={`gx${x}`} x1={x} x2={x} y1={minY} y2={maxY} className={x === 0 ? 'stroke-slate-700' : 'stroke-slate-800/70'} strokeWidth={unit * (x === 0 ? 0.8 : 0.5)} />)}
+          {gridY.map((y) => <line key={`gy${y}`} x1={minX} x2={maxX} y1={y} y2={y} className={y === 0 ? 'stroke-slate-700' : 'stroke-slate-800/70'} strokeWidth={unit * (y === 0 ? 0.8 : 0.5)} />)}
+          {showLegend && legendFrame && (
+            <image href={legendFrame.href} x={legendFrame.viewBox.x - legendFrame.origin.x} y={legendFrame.viewBox.y - legendFrame.origin.y} width={legendFrame.viewBox.width} height={legendFrame.viewBox.height} opacity={0.6} />
+          )}
+          <rect x={-HURTBOX.w} y={-HURTBOX.h} width={HURTBOX.w * 2} height={HURTBOX.h * 2} rx={HURTBOX.w} className="fill-sky-400/10 stroke-sky-500/50" strokeWidth={unit * 0.8} strokeDasharray={`${unit * 3} ${unit * 2}`} />
+          <path d={`M ${HURTBOX.w * 0.35} ${-HURTBOX.h - unit * 8} l ${unit * 14} 0 m ${-unit * 5} ${-unit * 4} l ${unit * 5} ${unit * 4} l ${-unit * 5} ${unit * 4}`} className="fill-none stroke-sky-300/70" strokeWidth={unit} />
+          <HitboxShapes boxes={same} kind="same" unit={unit} labels={same.some((box) => box.label)} />
+          {mode !== 'after' && <HitboxShapes boxes={before} kind="before" unit={unit} labels={before.some((box) => box.label)} />}
+          {mode !== 'before' && <HitboxShapes boxes={after} kind="after" unit={unit} labels={after.some((box) => box.label)} />}
+          <circle cx={0} cy={0} r={unit * 2.2} className="fill-slate-200" />
+          <text x={maxX - unit * 3} y={maxY - unit * 4} textAnchor="end" fontSize={unit * 8.5} className="fill-slate-500">grid {step} units</text>
+        </svg>
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <table className="w-full text-left text-[11px]">
+            <thead className="text-[10px] uppercase tracking-wide text-slate-500">
+              <tr><th className="py-0.5 pr-2 font-bold">Hit</th><th className="py-0.5 pr-2 font-bold">Radius (x×y)</th><th className="py-0.5 font-bold">Center (x, y)</th></tr>
+            </thead>
+            <tbody className="font-mono">
+              {rows.map((row) => (
+                <tr key={row.key} className={`border-t border-slate-800/80 ${row.same ? 'opacity-50' : ''}`}>
+                  <td className="py-0.5 pr-2 text-slate-400">{row.window}{row.box ? `.${row.box}` : ''}</td>
+                  <td className="py-0.5 pr-2"><ValueChange before={boxText(row.before)} after={boxText(row.after)} /></td>
+                  <td className="py-0.5"><ValueChange before={centerText(row.before)} after={centerText(row.after)} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {areaChange !== null && areaChange !== 0 && (
+            <div className={`text-[11px] font-bold ${areaChange > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>Total hitbox area {areaChange > 0 ? '+' : ''}{areaChange}%{windows.length < total ? ' across the changed hits' : ''}</div>
+          )}
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+            <span><span className="text-rose-300">- - -</span> before</span>
+            <span><span className="text-emerald-300">▬</span> after</span>
+            {same.length > 0 && <span><span className="text-slate-400">▬</span> unchanged</span>}
+            <span><span className="text-sky-300">◯</span> standard 145×160 hurtbox</span>
+            <span><span className="text-slate-300">●</span> legend's center, facing right</span>
+            {extents.some((box) => box.to) && <span><span className="text-slate-300">→</span> hitbox moves during the hit</span>}
+          </div>
+          {frameRef && showLegend && (
+            <div className="text-[10px] text-slate-500">
+              {legendLoading ? `Loading ${frameRef.heroName}…` : legendFrame ? `${frameRef.heroName}, default skin, frame ${legendFrame.frame} (hit ${frameWindow.index + 1} starts)` : `No frame of ${frameRef.heroName} for this hit`}
+            </div>
+          )}
+          {compareUrl && <a href={compareUrl} className="inline-block text-[11px] font-bold text-blue-300 hover:underline">Compare frame by frame in the animation viewer</a>}
+        </div>
       </div>
     </div>
   );
 }
 
-function Line({ line }) {
+function Line({ line, compareUrl }) {
   const [open, setOpen] = useState(false);
   const style = verdictStyles[line.verdict] || verdictStyles.changed;
   return (
@@ -156,7 +329,7 @@ function Line({ line }) {
           )}
         </div>
       </div>
-      {line.hitbox && <HitboxDiagram hitbox={line.hitbox} />}
+      {line.hitbox && <HitboxDiagram hitbox={line.hitbox} compareUrl={compareUrl} />}
       {open && line.detail && <pre className="mt-1 ml-5 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/30 p-2 font-mono text-[11px] text-slate-400 app-scrollbar">{line.detail}</pre>}
     </li>
   );
@@ -175,7 +348,7 @@ function MoveCard({ move, showWeapon = false }) {
         {move.announced === false && <span className="rounded-lg border border-yellow-300/40 bg-yellow-500/10 px-2 py-0.5 text-xs text-yellow-100" title="This attack is not mentioned in the official patch notes">Not in official notes</span>}
       </div>
       <ul className="mt-2 space-y-1.5">
-        {move.lines.map((line, index) => <Line key={`${line.text}-${index}`} line={line} />)}
+        {move.lines.map((line, index) => <Line key={`${line.text}-${index}`} line={line} compareUrl={move.historyUrl} />)}
       </ul>
       <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px]">
         {move.viewerUrl && <a href={move.viewerUrl} className="font-bold text-blue-300 hover:underline" title="Opens the current version of this attack with its hitboxes">View in animation viewer</a>}

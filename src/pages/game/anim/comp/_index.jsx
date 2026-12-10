@@ -11,6 +11,7 @@ import {
   FolderTree,
   Fullscreen,
   GitCompare,
+  History,
   Layers3,
   LoaderCircle,
   Maximize2,
@@ -50,16 +51,18 @@ import {
   useDataView,
   useDebounced,
 } from "../../../../components/ui";
+import { HistoryPanel, ghostHitboxes, historyPatches, historyStates, patchLabel, useHitboxHistory } from "./_hitboxHistory";
 
 const ANIMATION_FPS = 24;
 const TABS = [
   ["overview", "Overview", SlidersHorizontal],
   ["layers", "Layers", Layers3],
   ["combat", "Hitbox", Swords],
+  ["history", "History", History],
   ["swaps", "Swaps", Sparkles],
   ["raw", "Raw", FolderTree],
 ];
-const SIMPLE_TABS = new Set(["overview", "combat"]);
+const SIMPLE_TABS = new Set(["overview", "combat", "history"]);
 const CAST_LABELS = {
   TargetMethod: "Targeting",
   Hurtbox: "Hurtbox",
@@ -610,7 +613,7 @@ function CastTimeline({ combat, frameCount, currentFrame }) {
   );
 }
 
-function CombatOverlay({ frame, showHitboxes, showHurtboxes }) {
+function CombatOverlay({ frame, showHitboxes, showHurtboxes, ghosts = [] }) {
   const [hovered, setHovered] = useState(null);
   if (!frame?.combat || (!showHitboxes && !showHurtboxes)) return null;
   const viewBox = frame.viewBox || { x: 0, y: 0, width: 1000, height: 1000 };
@@ -653,17 +656,22 @@ function CombatOverlay({ frame, showHitboxes, showHurtboxes }) {
             <text className="pointer-events-none" x={(box.originX ?? origin.x) + box.x} y={(box.originY ?? origin.y) + box.y + 4} textAnchor="middle" fill="#fff" fontSize="13" fontWeight="900">{index + 1}</text>
           </g>
         ))}
+        {showHitboxes && ghosts.map((box, index) => (
+          <g key={`ghost-${index}`} className="pointer-events-auto cursor-help" onPointerMove={(event) => showTooltip(event, "Old hitbox", box)} onPointerLeave={() => setHovered(null)}>
+            <rect x={box.originX + box.x - box.radiusX} y={box.originY + box.y - box.radiusY} width={box.radiusX * 2} height={box.radiusY * 2} rx={Math.min(box.radiusX, box.radiusY)} fill="rgba(167,139,250,.16)" stroke="#c4b5fd" strokeWidth="3" strokeDasharray="10 6" vectorEffect="non-scaling-stroke" />
+          </g>
+        ))}
       </svg>
       {hovered && (
         <div className="pointer-events-none absolute z-30 w-48 rounded-lg border border-slate-600 bg-slate-950/95 p-2 shadow-2xl" style={{ left: hovered.x, top: hovered.y }}>
-          <div className={cx("text-[10px] font-black uppercase", hovered.type === "Hitbox" ? "text-rose-300" : "text-cyan-300")}>{hovered.type}</div>
+          <div className={cx("text-[10px] font-black uppercase", hovered.type === "Hitbox" ? "text-rose-300" : hovered.type === "Old hitbox" ? "text-violet-300" : "text-cyan-300")}>{hovered.type}</div>
           <div className="mt-0.5 truncate font-mono text-[10px] font-black text-white">{hovered.data.powerName || hovered.data.name}</div>
-          {hovered.type === "Hitbox" ? (
+          {hovered.type !== "Hurtbox" ? (
             <div className="mt-1 grid grid-cols-2 gap-x-2 text-[9px] text-slate-400">
               <span>Center</span><span className="text-right font-mono">{hovered.data.x}, {hovered.data.y}</span>
               <span>Radius</span><span className="text-right font-mono">{hovered.data.radiusX} x {hovered.data.radiusY}</span>
-              <span>Damage</span><span className="text-right font-mono">{hovered.data.damage || "0"}</span>
-              <span>Target</span><span className="truncate text-right font-mono">{hovered.data.targetMethod || "-"}</span>
+              {hovered.type === "Hitbox" && <><span>Damage</span><span className="text-right font-mono">{hovered.data.damage || "0"}</span></>}
+              {hovered.type === "Hitbox" && <><span>Target</span><span className="truncate text-right font-mono">{hovered.data.targetMethod || "-"}</span></>}
             </div>
           ) : (
             <div className="mt-1 grid grid-cols-2 gap-x-2 text-[9px] text-slate-400">
@@ -691,6 +699,7 @@ function AnimationStage({
   showHitboxes,
   showHurtboxes,
   viewport,
+  ghosts,
 }) {
   const root = useRef(null);
   const [hoveredBone, setHoveredBone] = useState(null);
@@ -766,7 +775,7 @@ function AnimationStage({
                 {hoveredBone.gfx && <div className="mt-0.5 truncate text-[9px] text-slate-500">{hoveredBone.gfx}</div>}
               </div>
             )}
-            <CombatOverlay frame={{ ...frame, viewBox: viewport || frame.viewBox }} showHitboxes={showHitboxes} showHurtboxes={showHurtboxes} />
+            <CombatOverlay frame={{ ...frame, viewBox: viewport || frame.viewBox }} showHitboxes={showHitboxes} showHurtboxes={showHurtboxes} ghosts={ghosts} />
           </div>
         </div>
       )}
@@ -1041,6 +1050,7 @@ function Inspector(props) {
         {tab === "overview" && <OverviewPanel {...props} />}
         {tab === "layers" && <LayersPanel {...props} />}
         {tab === "combat" && <CombatPanel {...props} />}
+        {tab === "history" && <HistoryPanel {...props} />}
         {tab === "swaps" && <SwapsPanel {...props} />}
         {tab === "raw" && <RawPanel {...props} />}
       </div>
@@ -1134,7 +1144,9 @@ export default function AnimationViewer() {
   const [direction, setDirection] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [background, setBackground] = useState("checker");
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(initialParams.get("history") ? "history" : "overview");
+  const [historyManifest, setHistoryManifest] = useState(initialParams.get("history") || "");
+  const [historySide, setHistorySide] = useState(initialParams.get("historySide") === "after" ? "after" : "before");
   const { full: dataFull } = useDataView();
   const [sourceSelections, setSourceSelections] = useState(() =>
     sourceSelectionsFromQuery(initialParams.get("sources") || initialParams.get("source"))
@@ -1153,8 +1165,10 @@ export default function AnimationViewer() {
   const [followUpPath, setFollowUpPath] = useState(initialParams.get("followUp") || "");
   const [startPlace, setStartPlace] = useState(initialParams.get("start") === "ledge" ? "ledge" : "");
   const [colorScheme, setColorScheme] = useState(Number(initialParams.get("color") || 0) || 0);
-  const [showHitboxes, setShowHitboxes] = useState(false);
+  const [showHitboxes, setShowHitboxes] = useState(!!initialParams.get("history"));
   const [showHurtboxes, setShowHurtboxes] = useState(false);
+  const [historyPowers, setHistoryPowers] = useState([]);
+  const hitboxHistory = useHitboxHistory(tab === "history" || historyManifest ? historyPowers : []);
   const [preserveCanvas, setPreserveCanvas] = useState(false);
   const [exportMode, setExportMode] = useState("svg");
   const [exporting, setExporting] = useState(false);
@@ -1465,6 +1479,12 @@ export default function AnimationViewer() {
   }, [playing, playbackFrames, playbackConfigKey, currentPlaybackConfigKey, frame, speed, direction, playMode]);
 
   useEffect(() => {
+    if (!frameData) return;
+    const key = [...new Set((frameData.combat?.timeline || []).map((power) => power.powerName).filter(Boolean))].join(",");
+    setHistoryPowers((current) => (current.join(",") === key ? current : key ? key.split(",") : []));
+  }, [frameData]);
+
+  useEffect(() => {
     if (!selected) return;
     const params = new URLSearchParams(window.location.search);
     params.set("animation", selected.path);
@@ -1479,9 +1499,11 @@ export default function AnimationViewer() {
     if (followUpPath) params.set("followUp", followUpPath); else params.delete("followUp");
     if (startPlace) params.set("start", startPlace); else params.delete("start");
     if (colorScheme) params.set("color", String(colorScheme)); else params.delete("color");
+    if (historyManifest) params.set("history", historyManifest); else params.delete("history");
+    if (historyManifest && historySide === "after") params.set("historySide", "after"); else params.delete("historySide");
     params.delete("source");
     window.history.replaceState({}, "", `${window.location.pathname}?${params}`);
-  }, [selected, frame, query, hitboxesOnly, JSON.stringify(sourceSelections), powerName, followUpPath, startPlace, colorScheme]);
+  }, [selected, frame, query, hitboxesOnly, JSON.stringify(sourceSelections), powerName, followUpPath, startPlace, colorScheme, historyManifest, historySide]);
 
   const loadPlayback = async (autoPlay = true) => {
     if (!selected) return;
@@ -1737,6 +1759,8 @@ export default function AnimationViewer() {
   }
 
   const colorableSources = sources.some((source) => source.kind === "skin" || source.kind === "weapon");
+  const historyPatch = historyManifest ? historyPatches(hitboxHistory.data, false).find((patch) => patch.manifest === historyManifest) || null : null;
+  const historyGhosts = historyPatch ? ghostHitboxes(frameData?.combat, historyStates(hitboxHistory.data, historyPatch, historySide)) : [];
   const inspectorProps = {
     tab, setTab, metadata, frame: frameData, sourceSelections, setSourceSelections, sources,
     colors: colorableSources ? colors : [], colorScheme, setColorScheme,
@@ -1746,6 +1770,7 @@ export default function AnimationViewer() {
     gfxQuery, setGfxQuery, gfxResults, gfxLoading, swaps, addSwap, removeSwap,
     followUpPath, setFollowUpPath,
     setPlayMode,
+    history: hitboxHistory, historyManifest, setHistoryManifest, historySide, setHistorySide,
   };
   const errorMessages = {
     detail: "Couldn't load this animation.",
@@ -1812,8 +1837,14 @@ export default function AnimationViewer() {
         <div ref={stageRef} className="min-w-0 bg-slate-950">
           <Section padded={false} className="overflow-hidden" bodyClassName="flex min-w-0 flex-col">
             <div className={cx("flex lg:h-[calc(100dvh-14rem)] lg:min-h-[28rem]", selected ? "h-[55dvh] min-h-[20rem]" : "h-56")}>
-              <div className={cx("min-h-0 min-w-0 flex-1", compare ? "grid grid-cols-1 lg:grid-cols-2" : "flex")}>
-                <AnimationStage frame={frameData} loading={renderLoading} selected={selected} selectedBone={selectedBone} setSelectedBone={setSelectedBone} hiddenBones={hiddenBones} soloBone={soloBone} zoom={zoom} background={background} showHitboxes={showHitboxes} showHurtboxes={showHurtboxes} viewport={sharedViewport} />
+              <div className={cx("relative min-h-0 min-w-0 flex-1", compare ? "grid grid-cols-1 lg:grid-cols-2" : "flex")}>
+                {historyPatch && showHitboxes && (
+                  <button type="button" onClick={() => setTab("history")} className="absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-lg border border-violet-400/50 bg-slate-950/90 px-2 py-1 text-[11px] font-bold text-violet-100">
+                    <span className="inline-block h-2.5 w-4 rounded-sm border-2 border-dashed border-violet-300" />
+                    {historySide === "before" ? `Before ${patchLabel(historyPatch).toLowerCase()}` : `After ${patchLabel(historyPatch).toLowerCase()}`}
+                  </button>
+                )}
+                <AnimationStage ghosts={historyGhosts} frame={frameData} loading={renderLoading} selected={selected} selectedBone={selectedBone} setSelectedBone={setSelectedBone} hiddenBones={hiddenBones} soloBone={soloBone} zoom={zoom} background={background} showHitboxes={showHitboxes} showHurtboxes={showHurtboxes} viewport={sharedViewport} />
                 {compare && <div className="relative flex min-h-64 min-w-0 border-t border-slate-700 lg:min-h-0 lg:border-l lg:border-t-0"><div className="absolute left-3 top-3 z-20"><Badge tone="cyan"><GitCompare className="h-3 w-3" />Comparison</Badge></div><AnimationStage frame={compareFrame} loading={renderLoading && !compareFrame} selected={selected} selectedBone="" setSelectedBone={() => {}} hiddenBones={new Set()} soloBone="" zoom={zoom} background={background} showHitboxes={showHitboxes} showHurtboxes={showHurtboxes} viewport={sharedViewport} /></div>}
               </div>
             </div>
