@@ -136,6 +136,58 @@ function defenseText(ranges) {
   return (ranges || []).map((range) => (range.from === range.to ? `${range.from}` : `${range.from}–${range.to}`)).join(", ");
 }
 
+const LINK_WORDS = { link: "link", jump: "jump", dash: "dash", dashjump: "dash jump", chase: "chase dodge", gc: "gravity cancel", string: "string" };
+
+function linkToken(step) {
+  const transition = step?.transition ?? "link";
+  return step?.backTap ? `${transition}:tap` : step?.reverse ? `${transition}:reverse` : transition;
+}
+
+function linkWords(links) {
+  return links.split(">").map((token) => {
+    const [transition, turn] = token.split(":");
+    return `${LINK_WORDS[transition] || transition}${turn === "tap" ? " + back tap" : turn === "reverse" ? " + turn" : ""}`;
+  }).join(", then ");
+}
+
+function stringLinkRanges(verdicts, defense) {
+  const byLinks = new Map();
+  for (const verdict of verdicts) {
+    const own = (verdict.steps || []).map(linkToken).join(">");
+    const values = defense !== null ? [defense] : verdict.defenses ? DEFENSES.filter((value) => inDefenses(verdict.defenses, value)) : [null];
+    for (const range of verdict.ranges || []) {
+      for (let damage = range.from; damage <= range.to; damage += 20) {
+        for (const value of values) {
+          const setup = (verdict.setups || []).find((entry) => damage >= entry.from && damage <= entry.to && (value === null || !entry.defenses || inDefenses(entry.defenses, value)));
+          const key = Array.isArray(setup?.links) ? setup.links.join(">") : own;
+          if (!byLinks.has(key)) byLinks.set(key, new Set());
+          byLinks.get(key).add(damage);
+        }
+      }
+    }
+  }
+  return [...byLinks.entries()].map(([links, damages]) => ({ links, damages: [...damages].sort((left, right) => left - right) }));
+}
+
+function linkChangeNotes(holders, shown, wide) {
+  const byLinks = new Map();
+  for (const holder of holders) {
+    for (const entry of holder.linkRanges || []) {
+      if (!byLinks.has(entry.links)) byLinks.set(entry.links, new Set());
+      for (const damage of entry.damages) byLinks.get(entry.links).add(damage);
+    }
+  }
+  return [...byLinks.entries()]
+    .filter(([links]) => links && links !== shown)
+    .map(([links, damages]) => {
+      const values = [...damages].sort((left, right) => left - right);
+      const everyone = holders.every((holder) => values.every((damage) => (holder.linkRanges || []).every((entry) => entry.links === links || !entry.damages.includes(damage))));
+      return { first: values[0], text: `at ${rangeText(mergeRanges([values.map((damage) => ({ from: damage, to: damage }))]))}: ${linkWords(links)}${everyone ? "" : wide ? " (some stances or defenses)" : " (some stances)"}` };
+    })
+    .sort((left, right) => left.first - right.first)
+    .map((note) => note.text);
+}
+
 function statRange(holders, key) {
   const values = holders.map((holder) => Number(holder[key])).filter(Number.isFinite);
   if (!values.length) return null;
@@ -154,12 +206,14 @@ function flattenDefenses(payload, defense) {
       const { defenses: bestDefenses, throwHeldRanges: _bestBack, throwCharges: _bestCharges, ...fields } = best;
       const backRanges = mergeRanges(matching.map(backThrowRanges));
       const charges = mergeCharges(matching.map((verdict) => verdict.throwCharges || []));
+      const linkRanges = Array.isArray(combo.chain) ? stringLinkRanges(matching, defense) : null;
       return {
         ...stance,
         ...fields,
         ranges: mergeRanges(matching.map((verdict) => verdict.ranges || [])),
         ...(backRanges.length ? { throwHeldRanges: backRanges } : {}),
         ...(charges.length ? { throwCharges: charges } : {}),
+        ...(linkRanges ? { linkRanges } : {}),
         playRanges: best.ranges,
         playDefense: defense ?? bestDefenses?.[0]?.from ?? 5,
         defenses: defense === null ? defenses : [{ from: defense, to: defense }],
@@ -500,6 +554,7 @@ function comboSummary(combo, focusHeroId) {
   const details = [
     throwMix ? `hold back while throwing for some stances (${rangeText(backRanges)})` : "",
     charges.length ? `${chargeText(charges)}${charges.length === 1 && rangeText(charges[0].ranges) === rangeText(ranges) ? "" : " (some stances)"}` : "",
+    ...(Array.isArray(combo.chain) ? linkChangeNotes(holders, (best?.steps || []).map(linkToken).join(">"), !!defenseSpan && (defenseSpan.length > 1 || defenseSpan[0].from !== defenseSpan[0].to)) : []),
   ].filter(Boolean);
   const steps = { start: combo.start, mode: combo.mode, airDrift: best?.airDrift, jumpTick: best?.jumpTick, approach: best?.approach, momentum: best?.momentum, gcStart: best?.gcStart, first: combo.first, heldDirection: best?.heldDirection, transition: best?.transition, hold: best?.hold, instant: best?.instant, direction: best?.direction, airJump: best?.airJump, reverse: best?.backTap ? "tap" : best?.reverse, dodgeWait: best?.dodgeWait, second: combo.second, throwHeld: throwMix ? undefined : backRanges.length ? "back" : best?.throwHeld, chain: combo.chain, links: best?.steps };
   return { holders, ranges, leeway, best, groups, everyone, defenseSpan, details, steps };
