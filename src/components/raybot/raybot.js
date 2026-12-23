@@ -124,7 +124,7 @@ export const BOT_COMMANDS = [
   { name: 'glory', text: 'Glory data by username, Brawlhalla ID or @mention', href: '/raybot/glory', page: 'Glory Calculator' },
   { name: 'clan', text: 'Clan data by clan ID or name', href: '/raybot/clans', page: 'Clans' },
   { name: 'leaderboard', text: 'Legend leaderboards (peak elo, xp, winrate)', href: '/raybot/legends', page: 'Legend Stats' },
-  { name: 'queue', text: 'Top 500 players in the ranked queue (updates every 5 minutes)', href: '/raybot/queue', page: 'Ranked queue' },
+  { name: 'queue', text: 'Top 5,000 players in the ranked queue (updates every 5 minutes)', href: '/raybot/queue', page: 'Ranked queue' },
   { name: 'chart', text: 'Brawlhalla weapon chart', href: '/game/weapons', page: 'Weapon Chart' },
   { name: 'tourneys', text: 'Tournament history and upcoming events', href: '/esports/tournaments', page: 'Tournaments' },
   { name: 'news', text: 'Brawlhalla news and patch articles', href: '/game/news', page: 'News' },

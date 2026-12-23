@@ -1,10 +1,12 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { EmptyState, ErrorState, PageHeader, PageShell, Pill, Section, SkeletonGrid, Tabs, cx, formatNumber, useApi, useQueryState } from '../ui';
 import { MODES, SERVER_ORDER, cleanName, clockTime, duration, modeLabel, rating, raybotApi, serverName, serverShort, sessionHref, tierTone, timeAgo } from './raybot';
 import { Change, LegendIcon, PlayerLink, TeamOrPlayer, WinBar, useLegendNames, useNow } from './parts';
 
 const MODE_TABS = [{ value: 'all', label: 'All modes' }, ...MODES];
 const SERVER_TABS = [{ value: 'all', label: 'All servers' }, ...SERVER_ORDER.map((code) => ({ value: code, label: serverShort(code), title: serverName(code) }))];
+const TOP_TABS = [500, 1500, 3000, 5000].map((top) => ({ value: String(top), label: `Top ${formatNumber(top)}` }));
+const ROWS_SHOWN = 100;
 const SORTS = [
   { value: 'rating', label: 'Rating' },
   { value: 'change', label: 'Change' },
@@ -190,11 +192,26 @@ function Highlights({ active, now, check }) {
   );
 }
 
+function ShowMore({ total, shown, onClick }) {
+  if (shown >= total) return null;
+  return (
+    <div className="border-t border-slate-800 p-2 text-center">
+      <button type="button" onClick={onClick} className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm font-bold text-blue-300 hover:border-slate-500">
+        Show more ({formatNumber(total - shown)} left)
+      </button>
+    </div>
+  );
+}
+
 export default function RaybotQueue() {
   const [mode, setMode] = useQueryState('mode', 'all');
   const [server, setServer] = useQueryState('server', 'all');
   const [sort, setSort] = useQueryState('sort', 'rating');
-  const state = useApi(raybotApi('/queue/live'));
+  const [top, setTop] = useQueryState('top', '500');
+  const topValue = TOP_TABS.some((item) => item.value === top) ? top : '500';
+  const [activeShown, setActiveShown] = useState(ROWS_SHOWN);
+  const [finishedShown, setFinishedShown] = useState(ROWS_SHOWN);
+  const state = useApi(raybotApi(`/queue/live?top=${topValue}`));
   const legends = useLegendNames();
   const now = useNow(5000);
   const { retry } = state;
@@ -210,6 +227,12 @@ export default function RaybotQueue() {
   const active = useMemo(() => (data ? data.active.filter(keep).sort(sorters[sortValue]) : []), [data, modeValue, serverValue, sortValue]);
   const finished = useMemo(() => (data ? data.finished.filter(keep).sort(sortValue === 'rating' ? sorters.latest : sorters[sortValue]) : []), [data, modeValue, serverValue, sortValue]);
 
+  useEffect(() => {
+    setActiveShown(ROWS_SHOWN);
+    setFinishedShown(ROWS_SHOWN);
+  }, [modeValue, serverValue, sortValue, topValue]);
+
+  const topLabel = formatNumber(Number(topValue));
   const modeTabs = MODE_TABS.map((item) => ({
     ...item,
     count: data ? data.active.filter((entry) => (item.value === 'all' || entry.gameMode === item.value) && (serverValue === 'all' || entry.region === serverValue)).length : undefined,
@@ -220,7 +243,7 @@ export default function RaybotQueue() {
   }));
 
   const where = [serverValue === 'all' ? null : serverName(serverValue), modeValue === 'all' ? null : modeLabel(modeValue)].filter(Boolean).join(' ');
-  const meta = data ? [`Top 500 of every server, checked every ${data.checkEveryMinutes} min`, data.updatedAt && `updated ${timeAgo(data.updatedAt, now)}`].filter(Boolean).join(' · ') : undefined;
+  const meta = data ? [`Top ${topLabel} of every server, checked every ${data.checkEveryMinutes} min`, data.updatedAt && `updated ${timeAgo(data.updatedAt, now)}`].filter(Boolean).join(' · ') : undefined;
   const leaderboard = `/raybot/rankings?mode=${modeValue === 'all' ? '1v1' : modeValue}&server=${serverValue}`;
 
   return (
@@ -228,6 +251,7 @@ export default function RaybotQueue() {
       <PageHeader title="Ranked Queue" meta={meta} actions={<a href={leaderboard} className="text-sm font-bold text-blue-300 hover:underline">Full leaderboard</a>}>
         <Tabs label="Ranked mode" value={modeValue} onChange={setMode} items={modeTabs} />
         <Tabs variant="chips" label="Server" value={serverValue} onChange={setServer} items={serverTabs} />
+        <Tabs variant="chips" label="Ranks" value={topValue} onChange={setTop} items={TOP_TABS} />
       </PageHeader>
 
       {state.error && !data ? (
@@ -246,21 +270,23 @@ export default function RaybotQueue() {
           >
             {active.length ? (
               <div className="grid grid-cols-1 gap-2 p-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                {active.map((entry) => (
+                {active.slice(0, activeShown).map((entry) => (
                   <QueueCard key={entry.sessionId} entry={entry} legends={legends} now={now} check={data.checkEveryMinutes} showServer={serverValue === 'all'} showMode={modeValue === 'all'} />
                 ))}
               </div>
             ) : (
-              <EmptyState title={`Nobody from the top 500 is playing${where ? ` ${where}` : ''} right now`} className="m-3" />
+              <EmptyState title={`Nobody from the top ${topLabel} is playing${where ? ` ${where}` : ''} right now`} className="m-3" />
             )}
+            <ShowMore total={active.length} shown={activeShown} onClick={() => setActiveShown((shown) => shown + ROWS_SHOWN)} />
             <p className="border-t border-slate-800 px-3 py-2 text-xs text-slate-400">A game in the last {data.activeWindowMinutes} minutes. Change and W–L are for this session.</p>
           </Section>
           <Section title={`Finished in the last ${data.finishedWindowHours} hours`} count={formatNumber(finished.length)} headingAs="h2" padded={false}>
             {finished.length ? (
-              <QueueTable rows={finished} legends={legends} now={now} check={data.checkEveryMinutes} finished showServer={serverValue === 'all'} showMode={modeValue === 'all'} />
+              <QueueTable rows={finished.slice(0, finishedShown)} legends={legends} now={now} check={data.checkEveryMinutes} finished showServer={serverValue === 'all'} showMode={modeValue === 'all'} />
             ) : (
               <EmptyState title="No finished sessions here yet" className="m-3" />
             )}
+            <ShowMore total={finished.length} shown={finishedShown} onClick={() => setFinishedShown((shown) => shown + ROWS_SHOWN)} />
           </Section>
         </>
       )}

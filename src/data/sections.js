@@ -21,7 +21,7 @@ export const sections = [
     tools: [
       { title: 'Raybot', href: '/raybot', icon: 'ranks', text: "Who's in ranked queue now, the top 3 on every server and the Discord bot's commands." },
       { title: 'Leaderboards', href: '/raybot/rankings', icon: 'trophy', text: 'The top 500 of every server in 1v1, 2v2 and Rotating, or all servers together.' },
-      { title: 'Ranked Queue', href: '/raybot/queue', icon: 'clock', text: "Who from each top 500 is playing ranked now, with their rating change this session." },
+      { title: 'Ranked Queue', href: '/raybot/queue', icon: 'clock', text: "Who from each server's top 5,000 is playing ranked now, with their rating change this session." },
       { title: 'Legend Stats', href: '/raybot/legends', icon: 'legend', text: 'Players, win rates and 1v1 peaks for every legend, with a leaderboard for each.' },
       { title: 'Clans', href: '/raybot/clans', icon: 'banner', text: 'Clans by lifetime XP, XP and members, with every member and the XP they gave.' },
       { title: 'Glory Calculator', href: '/raybot/glory', icon: 'calculator', text: 'Season-end glory from ranked wins and peak rating, typed in or from a saved player.' },
