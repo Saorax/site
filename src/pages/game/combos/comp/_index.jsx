@@ -140,13 +140,15 @@ const LINK_WORDS = { link: "link", jump: "jump", dash: "dash", dashjump: "dash j
 
 function linkToken(step) {
   const transition = step?.transition ?? "link";
-  return step?.backTap ? `${transition}:tap` : step?.reverse ? `${transition}:reverse` : transition;
+  const base = step?.backTap ? `${transition}:tap` : step?.reverse ? `${transition}:reverse` : transition;
+  return step?.heldDirection ? `${base}@${step.heldDirection}` : base;
 }
 
 function linkWords(links) {
   return links.split(">").map((token) => {
-    const [transition, turn] = token.split(":");
-    return `${LINK_WORDS[transition] || transition}${turn === "tap" ? " + back tap" : turn === "reverse" ? " + turn" : ""}`;
+    const [core, held] = token.split("@");
+    const [transition, turn] = core.split(":");
+    return `${LINK_WORDS[transition] || transition}${turn === "tap" ? " + back tap" : turn === "reverse" ? " + turn" : ""}${held ? ` + hold ${held}` : ""}`;
   }).join(", then ");
 }
 
@@ -169,10 +171,34 @@ function stringLinkRanges(verdicts, defense) {
   return [...byLinks.entries()].map(([links, damages]) => ({ links, damages: [...damages].sort((left, right) => left - right) }));
 }
 
-function linkChangeNotes(holders, shown, wide) {
+function pairTransitionLabel(fields) {
+  const transition = fields?.transition && fields.transition !== "throw" ? fields.transition : "link";
+  return transitionLabel(transition, fields?.hold, fields?.instant, fields?.direction, fields?.airJump, fields?.backTap ? "tap" : fields?.reverse, fields?.dodgeWait);
+}
+
+function pairTransitionRanges(verdicts, defense) {
+  const byLabel = new Map();
+  for (const verdict of verdicts) {
+    const own = pairTransitionLabel(verdict);
+    const values = defense !== null ? [defense] : verdict.defenses ? DEFENSES.filter((value) => inDefenses(verdict.defenses, value)) : [null];
+    for (const range of verdict.ranges || []) {
+      for (let damage = range.from; damage <= range.to; damage += 20) {
+        for (const value of values) {
+          const setup = (verdict.setups || []).find((entry) => damage >= entry.from && damage <= entry.to && (value === null || !entry.defenses || inDefenses(entry.defenses, value)));
+          const key = setup ? pairTransitionLabel({ ...setup, transition: setup.transition ?? verdict.transition }) : own;
+          if (!byLabel.has(key)) byLabel.set(key, new Set());
+          byLabel.get(key).add(damage);
+        }
+      }
+    }
+  }
+  return [...byLabel.entries()].map(([links, damages]) => ({ links, damages: [...damages].sort((left, right) => left - right) }));
+}
+
+function linkChangeNotes(holders, shown, wide, field = "linkRanges", words = linkWords) {
   const byLinks = new Map();
   for (const holder of holders) {
-    for (const entry of holder.linkRanges || []) {
+    for (const entry of holder[field] || []) {
       if (!byLinks.has(entry.links)) byLinks.set(entry.links, new Set());
       for (const damage of entry.damages) byLinks.get(entry.links).add(damage);
     }
@@ -181,8 +207,8 @@ function linkChangeNotes(holders, shown, wide) {
     .filter(([links]) => links && links !== shown)
     .map(([links, damages]) => {
       const values = [...damages].sort((left, right) => left - right);
-      const everyone = holders.every((holder) => values.every((damage) => (holder.linkRanges || []).every((entry) => entry.links === links || !entry.damages.includes(damage))));
-      return { first: values[0], text: `at ${rangeText(mergeRanges([values.map((damage) => ({ from: damage, to: damage }))]))}: ${linkWords(links)}${everyone ? "" : wide ? " (some stances or defenses)" : " (some stances)"}` };
+      const everyone = holders.every((holder) => values.every((damage) => (holder[field] || []).every((entry) => entry.links === links || !entry.damages.includes(damage))));
+      return { first: values[0], text: `at ${rangeText(mergeRanges([values.map((damage) => ({ from: damage, to: damage }))]))}: ${words(links)}${everyone ? "" : wide ? " (some stances or defenses)" : " (some stances)"}` };
     })
     .sort((left, right) => left.first - right.first)
     .map((note) => note.text);
@@ -207,6 +233,7 @@ function flattenDefenses(payload, defense) {
       const backRanges = mergeRanges(matching.map(backThrowRanges));
       const charges = mergeCharges(matching.map((verdict) => verdict.throwCharges || []));
       const linkRanges = Array.isArray(combo.chain) ? stringLinkRanges(matching, defense) : null;
+      const transitionRanges = Array.isArray(combo.chain) ? null : pairTransitionRanges(matching, defense);
       return {
         ...stance,
         ...fields,
@@ -214,6 +241,7 @@ function flattenDefenses(payload, defense) {
         ...(backRanges.length ? { throwHeldRanges: backRanges } : {}),
         ...(charges.length ? { throwCharges: charges } : {}),
         ...(linkRanges ? { linkRanges } : {}),
+        ...(transitionRanges ? { transitionRanges } : {}),
         playRanges: best.ranges,
         playDefense: defense ?? bestDefenses?.[0]?.from ?? 5,
         defenses: defense === null ? defenses : [{ from: defense, to: defense }],
@@ -366,7 +394,7 @@ function comboStepList({ start, mode, first, heldDirection, transition, hold, in
       const link = links?.[index] || (index === 0 ? { transition, hold, instant, direction, airJump, reverse, dodgeWait } : {});
       return [
         ...(link.transition && link.transition !== "link" && link.transition !== "throw" ? [{ kind: "transition", key: link.transition, link }] : link.reverse ? [{ kind: "transition", key: "link", link }] : []),
-        { kind: "move", key },
+        { kind: "move", key, held: links?.[index]?.heldDirection || undefined },
       ];
     })
     : [
@@ -515,6 +543,42 @@ function HolderList({ holders, stanceTotals, legends, onPlay }) {
   );
 }
 
+function gridLevels(holders) {
+  const axes = STAT_KEYS.map(([key, label]) => ({ key, label, ranges: valueRanges(holders.map((holder) => Number(holder[key])).filter(Number.isFinite)) }));
+  const span = (ranges) => ranges.reduce((total, range) => total + range.to - range.from + 1, 0);
+  const count = new Set(holders.map((holder) => STAT_KEYS.map(([key]) => holder[key]).join("-"))).size;
+  const exact = count > 0 && count === axes.reduce((total, axis) => total * span(axis.ranges), 1);
+  return { axes, count, exact, text: axes.map((axis) => `${axis.label} ${defenseText(axis.ranges)}`).join(" · ") };
+}
+
+function GridHolderList({ holders, onPlay }) {
+  const rows = [...valueRanges(holders.map((holder) => Number(holder.strength)))].flatMap((range) => Array.from({ length: range.to - range.from + 1 }, (_, index) => range.from + index));
+  return (
+    <div className="flex flex-col gap-1.5">
+      {rows.map((strength) => {
+        const row = holders.filter((holder) => Number(holder.strength) === strength).sort((left, right) => left.dexterity - right.dexterity || left.speed - right.speed);
+        return (
+          <div key={strength} className="flex min-w-0 items-start gap-2 rounded-xl bg-slate-950/60 px-2 py-1.5">
+            <span className="w-12 shrink-0 pt-0.5 text-xs font-black text-slate-100">STR {strength}</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {row.map((holder) => (
+                <button
+                  key={holder.stance}
+                  onClick={() => onPlay(holder)}
+                  title={holderTitle(holder)}
+                  className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[11px] font-bold text-slate-300 transition hover:bg-slate-700"
+                >
+                  DEX {holder.dexterity} · SPD {holder.speed}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function StatPill({ label, value, accent }) {
   return (
     <div className={classes("rounded-lg border px-2 py-1 text-center", accent ? pillTones.blue : pillTones.slate)}>
@@ -554,16 +618,17 @@ function comboSummary(combo, focusHeroId) {
   const details = [
     throwMix ? `hold back while throwing for some stances (${rangeText(backRanges)})` : "",
     charges.length ? `${chargeText(charges)}${charges.length === 1 && rangeText(charges[0].ranges) === rangeText(ranges) ? "" : " (some stances)"}` : "",
-    ...(Array.isArray(combo.chain) ? linkChangeNotes(holders, (best?.steps || []).map(linkToken).join(">"), !!defenseSpan && (defenseSpan.length > 1 || defenseSpan[0].from !== defenseSpan[0].to)) : []),
+    ...(Array.isArray(combo.chain) ? linkChangeNotes(holders, (best?.steps || []).map(linkToken).join(">"), !!defenseSpan && (defenseSpan.length > 1 || defenseSpan[0].from !== defenseSpan[0].to)) : linkChangeNotes(holders, pairTransitionLabel(best), !!defenseSpan && (defenseSpan.length > 1 || defenseSpan[0].from !== defenseSpan[0].to), "transitionRanges", (label) => label)),
   ].filter(Boolean);
   const steps = { start: combo.start, mode: combo.mode, airDrift: best?.airDrift, jumpTick: best?.jumpTick, approach: best?.approach, momentum: best?.momentum, gcStart: best?.gcStart, first: combo.first, heldDirection: best?.heldDirection, transition: best?.transition, hold: best?.hold, instant: best?.instant, direction: best?.direction, airJump: best?.airJump, reverse: best?.backTap ? "tap" : best?.reverse, dodgeWait: best?.dodgeWait, second: combo.second, throwHeld: throwMix ? undefined : backRanges.length ? "back" : best?.throwHeld, chain: combo.chain, links: best?.steps };
   return { holders, ranges, leeway, best, groups, everyone, defenseSpan, details, steps };
 }
 
-function ComboCard({ combo, moveLabel, legends, stanceTotals, onPlay, focusHeroId, note, highlighted = false }) {
+function ComboCard({ combo, moveLabel, legends, stanceTotals, onPlay, focusHeroId, note, highlighted = false, grid = false }) {
   const [open, setOpen] = useState(highlighted);
   const ref = useRef(null);
   const { holders, ranges, leeway, best, groups, everyone, defenseSpan, details, steps } = comboSummary(combo, focusHeroId);
+  const levels = grid ? gridLevels(holders) : null;
   useEffect(() => {
     if (!highlighted) return;
     setOpen(true);
@@ -590,7 +655,9 @@ function ComboCard({ combo, moveLabel, legends, stanceTotals, onPlay, focusHeroI
       {note && <div className={classes("rounded-lg border px-2.5 py-1.5 text-xs font-bold", pillTones.amber)}>{note}</div>}
       <div className="grid grid-cols-4 gap-1.5">
         <StatPill label="Opp. DEF" value={defenseSpan ? defenseText(defenseSpan) : "5"} accent />
-        {STAT_KEYS.map(([key, label]) => <StatPill key={key} label={label} value={statRange(holders, key) ?? "–"} />)}
+        {levels
+          ? levels.axes.map((axis) => <StatPill key={axis.key} label={axis.label} value={defenseText(axis.ranges) || "–"} />)
+          : STAT_KEYS.map(([key, label]) => <StatPill key={key} label={label} value={statRange(holders, key) ?? "–"} />)}
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
@@ -600,7 +667,28 @@ function ComboCard({ combo, moveLabel, legends, stanceTotals, onPlay, focusHeroI
         <DamageBar ranges={ranges} />
         {!!details.length && <span className="text-[11px] font-bold text-slate-500">{details.join(" · ")}</span>}
       </div>
-      {!focusHeroId && (
+      {levels && (
+        <div className="border-t border-slate-800 pt-3">
+          {everyone ? (
+            <Pill tone="emerald">Every stat spread</Pill>
+          ) : (
+            <>
+              <button onClick={() => setOpen((value) => !value)} className="flex w-full items-center justify-between gap-2 text-left">
+                <span className="min-w-0 text-xs font-bold text-slate-400">
+                  {levels.count} of {combo.stanceCount} stat spreads · {levels.exact ? `every spread with ${levels.text}` : `some spreads within ${levels.text}`}
+                </span>
+                <ChevronDown className={classes("h-4 w-4 shrink-0 text-slate-500 transition", open && "rotate-180")} />
+              </button>
+              {open && (
+                <div className="mt-2">
+                  <GridHolderList holders={holders} onPlay={onPlay} />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {!levels && !focusHeroId && (
         <div className="border-t border-slate-800 pt-3">
           {everyone ? (
             <Pill tone="emerald">Every legend and stance</Pill>
@@ -810,7 +898,7 @@ function useNumberParam(key) {
 }
 
 function WeaponSection({ legends, weapons, onPlay }) {
-  useClearOnLeave(["weapon", "first", "start", "dmg", "hero", "base", "def", "sort", "open"]);
+  useClearOnLeave(["weapon", "first", "start", "dmg", "hero", "base", "def", "sort", "open", "grid"]);
   const [weaponParam, setWeaponParam] = useQueryState("weapon", "Sword");
   const weapon = weaponFromParam(weaponParam, weapons) || "Sword";
   const setWeapon = (name) => setWeaponParam(weaponSlug(name));
@@ -842,8 +930,11 @@ function WeaponSection({ legends, weapons, onPlay }) {
   };
   const entry = weapons.find((item) => item.weapon === weapon);
   const readiness = weaponReadiness(entry);
-  const { data: raw, error, retry } = usePolled(readiness.ground ? `${host}/game/combos/weapon/${encodeURIComponent(weapon)}?layout=defenses` : "");
-  const data = useMemo(() => (raw?.status === "ready" ? flattenDefenses(raw, defense) : raw), [raw, defense]);
+  const [gridParam, setGridParam] = useQueryFlag("grid");
+  const gridReady = readiness.ground && entry?.defenses?.gridStatus === "ready";
+  const grid = gridParam && gridReady;
+  const { data: raw, error, retry } = usePolled(readiness.ground ? `${host}/game/combos/weapon/${encodeURIComponent(weapon)}?layout=defenses${grid ? "&grid=1" : ""}` : "");
+  const data = useMemo(() => (raw?.status === "ready" && !!raw.grid === grid ? flattenDefenses(raw, defense) : raw?.status === "ready" ? null : raw), [raw, defense, grid]);
 
   const ready = data?.status === "ready";
   const moveLabel = (key) => data?.moves?.find((move) => move.key === key)?.label || key;
@@ -852,10 +943,10 @@ function WeaponSection({ legends, weapons, onPlay }) {
     [data],
   );
   const combos = useMemo(
-    () => (ready ? sortCombos(filterCombos((data.combos || []).map((combo) => ({ ...combo, stanceCount: data.stanceCount })), { firstMove, damage, heroId, baseOnly, start }), sort) : []),
-    [data, ready, firstMove, damage, heroId, baseOnly, start, sort],
+    () => (ready ? sortCombos(filterCombos((data.combos || []).map((combo) => ({ ...combo, stanceCount: data.stanceCount })), { firstMove, damage, heroId: grid ? "" : heroId, baseOnly: grid ? false : baseOnly, start }), sort) : []),
+    [data, ready, firstMove, damage, heroId, baseOnly, start, sort, grid],
   );
-  const filtered = firstMove !== "all" || damage !== null || heroId || baseOnly || defense !== null || start !== "all";
+  const filtered = firstMove !== "all" || damage !== null || (!grid && (heroId || baseOnly)) || defense !== null || start !== "all";
   const reset = () => {
     setFirstMove("all");
     setDamage(null);
@@ -908,6 +999,7 @@ function WeaponSection({ legends, weapons, onPlay }) {
             )}
             <MoveFilter moves={(data.moves || []).filter((move) => (data.combos || []).some((combo) => combo.first === move.key))} firstMove={firstMove} setFirstMove={setFirstMove} />
             <DamageFilter damage={damage} setDamage={setDamage} />
+            {!grid && (
             <FilterRow label="Legend">
               <SelectInput
                 label="Legend"
@@ -921,6 +1013,20 @@ function WeaponSection({ legends, weapons, onPlay }) {
               />
               <Toggle label="Base stance only" checked={baseOnly} onChange={setBaseOnly} />
             </FilterRow>
+            )}
+            {gridReady && (
+              <FilterRow label="Advanced">
+                <Toggle
+                  label="Every stat spread"
+                  title="Show every strength, dexterity and speed combination instead of the real legend stances"
+                  checked={grid}
+                  onChange={(value) => {
+                    setGridParam(value);
+                    setOpenKey("");
+                  }}
+                />
+              </FilterRow>
+            )}
           </Section>
           {data.air && data.air.status !== "ready" && (
             <Notice>{weaponLabel(weapon)} combos from a jump aren't published yet. Ground combos are all here.</Notice>
@@ -943,8 +1049,9 @@ function WeaponSection({ legends, weapons, onPlay }) {
                 moveLabel={moveLabel}
                 legends={legends}
                 stanceTotals={stanceTotals}
-                focusHeroId={heroId || null}
+                focusHeroId={grid ? null : heroId || null}
                 highlighted={openKey === comboKey(combo)}
+                grid={grid}
                 onPlay={(holder) => onPlay({ weaponData: data, combo, holder, moveLabel, targetHeroId: 3, targetDefense: holder.playDefense, targetName: `a DEF ${holder.playDefense} opponent` })}
               />
             ))}
@@ -1256,6 +1363,9 @@ function ComboPlayer({ play, onClose }) {
   useEffect(() => {
     let cancelled = false;
     const setup = (holder.setups || []).find((entry) => damage >= entry.from && damage <= entry.to && (!entry.defenses || inDefenses(entry.defenses, targetDefense))) || holder;
+    const chainHeld = Array.isArray(combo.chain)
+      ? combo.chain.map((_key, index) => (Array.isArray(setup.links) ? String(setup.links[index] || "").split("@")[1] : setup.steps?.[index]?.heldDirection) || null)
+      : [];
     setState({ loading: true, error: "", data: null });
     setTick(0);
     getJson(`${host}/game/combos/render`, {
@@ -1267,6 +1377,7 @@ function ComboPlayer({ play, onClose }) {
           first: combo.first,
           second: combo.second,
           ...(combo.chain ? { chain: combo.chain } : {}),
+          ...(chainHeld.some(Boolean) ? { chainHeld } : {}),
           ...(combo.mode ? { mode: combo.mode } : {}),
           damage,
           levels: { strength: holder.strength, dexterity: holder.dexterity, speed: holder.speed },
@@ -1288,7 +1399,7 @@ function ComboPlayer({ play, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [heroId, targetHeroId, targetDefense, combo.mode, combo.first, combo.second, (combo.chain || []).join(">"), damage, holder.strength, holder.dexterity, holder.speed, holder.transition, holder.airStart, holder.airDrift, holder.jumpTick, holder.approach, holder.momentum, holder.momentumDelay, holder.gcStart, holder.distance, holder.heldDirection, holder.setups, attempt]);
+  }, [heroId, targetHeroId, targetDefense, combo.mode, combo.first, combo.second, (combo.chain || []).join(">"), damage, holder.strength, holder.dexterity, holder.speed, holder.transition, holder.airStart, holder.airDrift, holder.jumpTick, holder.approach, holder.momentum, holder.momentumDelay, holder.gcStart, holder.distance, holder.heldDirection, holder.setups, holder.steps, attempt]);
 
   const timeline = useMemo(() => {
     const data = state.data;
@@ -1429,7 +1540,7 @@ function ComboPlayer({ play, onClose }) {
               links={verdict?.steps ?? holder.steps}
             />
             <span className="text-xs font-bold text-slate-400">
-              {holder.legend} · {stanceName(holder.stance)} stance · {stanceStats(holder)}{targetName ? ` · vs ${targetName}` : ""}{driftText(verdict?.driftSwitch !== undefined ? verdict : holder) ? ` · ${driftText(verdict?.driftSwitch !== undefined ? verdict : holder)}` : ""}{Number.isFinite(Number(holder.distance)) && holder.distance !== null ? ` · start ${holder.distance} units away` : ""}
+              {weaponData.grid ? `Any legend with ${stanceStats(holder)}` : `${holder.legend} · ${stanceName(holder.stance)} stance · ${stanceStats(holder)}`}{targetName ? ` · vs ${targetName}` : ""}{driftText(verdict?.driftSwitch !== undefined ? verdict : holder) ? ` · ${driftText(verdict?.driftSwitch !== undefined ? verdict : holder)}` : ""}{Number.isFinite(Number(holder.distance)) && holder.distance !== null ? ` · start ${holder.distance} units away` : ""}
             </span>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close">
