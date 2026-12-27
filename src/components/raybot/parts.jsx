@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Img, ImgPlaceholder, cx, portraitUrl, useGameNames } from '../ui';
-import { cleanName, rankedLegendHref, rankedPlayerHref } from './raybot';
+import { cleanName, rankedLegendHref, rankedPlayerHref, serverIcon, serverName } from './raybot';
 
 export function useNow(every = 15000) {
   const [now, setNow] = useState(() => Date.now());
@@ -32,6 +32,15 @@ export function useLegendNames() {
 export function PlayerLink({ bhid, children, className = '' }) {
   if (!bhid) return <span className={className}>{children}</span>;
   return <a href={rankedPlayerHref(bhid)} className={cx('hover:text-blue-300 hover:underline', className)}>{children}</a>;
+}
+
+export function ServerIcon({ code, className = 'h-4 w-4' }) {
+  const src = serverIcon(code);
+  return src ? <Img src={src} alt="" className={cx('shrink-0 object-contain', className)} fallback={null} /> : null;
+}
+
+export function ServerLabel({ code, className = '' }) {
+  return <span className={cx('inline-flex items-center gap-1 whitespace-nowrap', className)}><ServerIcon code={code} />{serverName(code)}</span>;
 }
 
 export function LegendIcon({ name, className = 'h-7 w-7', link = false }) {

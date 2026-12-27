@@ -5,15 +5,15 @@ export const RAYBOT_INVITE = 'https://discord.com/oauth2/authorize?client_id=681
 export const raybotApi = (path) => apiUrl(`/v2/raybot${path}`);
 
 export const SERVERS = {
-  'us-e': { short: 'US-E', name: 'US East' },
-  'us-w': { short: 'US-W', name: 'US West' },
-  eu: { short: 'EU', name: 'Europe' },
-  brz: { short: 'BRZ', name: 'Brazil' },
-  sea: { short: 'SEA', name: 'Southeast Asia' },
-  aus: { short: 'AUS', name: 'Australia' },
-  jpn: { short: 'JPN', name: 'Japan' },
-  sa: { short: 'SA', name: 'South Africa' },
-  me: { short: 'ME', name: 'Middle East' },
+  'us-e': { short: 'US-E', name: 'US East', icon: 'USA' },
+  'us-w': { short: 'US-W', name: 'US West', icon: 'California' },
+  eu: { short: 'EU', name: 'Europe', icon: 'Europe' },
+  brz: { short: 'BRZ', name: 'Brazil', icon: 'Brazil' },
+  sea: { short: 'SEA', name: 'South East Asia', icon: 'Singapore' },
+  aus: { short: 'AUS', name: 'Australia', icon: 'Australia' },
+  jpn: { short: 'JPN', name: 'Japan', icon: 'Japan' },
+  sa: { short: 'SA', name: 'South Africa', icon: 'SouthAfrica' },
+  me: { short: 'ME', name: 'Middle East', icon: 'Bahrain' },
 };
 
 export const SERVER_ORDER = ['us-e', 'us-w', 'eu', 'brz', 'sea', 'aus', 'jpn', 'sa', 'me'];
@@ -25,6 +25,7 @@ export const MODES = [
 ];
 
 export const serverShort = (code) => SERVERS[code]?.short || String(code || '').toUpperCase();
+export const serverIcon = (code) => (SERVERS[code] ? apiUrl(`/game/getGfx/UI_GameSettings/RegionIcon_${SERVERS[code].icon}/2`) : null);
 export const serverName = (code) => SERVERS[code]?.name || serverShort(code);
 
 export const corehallaUrl = (bhid) => `https://corehalla.com/stats/player/${bhid}`;

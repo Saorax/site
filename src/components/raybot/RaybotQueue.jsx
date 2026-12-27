@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EmptyState, ErrorState, PageHeader, PageShell, Pill, Section, SkeletonGrid, Tabs, cx, formatNumber, useApi, useQueryState } from '../ui';
-import { MODES, SERVER_ORDER, cleanName, clockTime, duration, modeLabel, rating, raybotApi, serverName, serverShort, sessionHref, tierTone, timeAgo } from './raybot';
-import { Change, LegendIcon, PlayerLink, TeamOrPlayer, WinBar, useLegendNames, useNow } from './parts';
+import { MODES, SERVER_ORDER, cleanName, clockTime, duration, modeLabel, rating, raybotApi, serverName, sessionHref, tierTone, timeAgo } from './raybot';
+import { Change, LegendIcon, PlayerLink, ServerIcon, ServerLabel, TeamOrPlayer, WinBar, useLegendNames, useNow } from './parts';
 
-const MODE_TABS = [{ value: 'all', label: 'All modes' }, ...MODES];
-const SERVER_TABS = [{ value: 'all', label: 'All servers' }, ...SERVER_ORDER.map((code) => ({ value: code, label: serverShort(code), title: serverName(code) }))];
+const SERVER_TABS = [{ value: 'all', label: 'All servers' }, ...SERVER_ORDER.map((code) => ({ value: code, label: serverName(code), icon: <ServerIcon code={code} /> }))];
 const TOP_TABS = [500, 1500, 3000, 5000].map((top) => ({ value: String(top), label: `Top ${formatNumber(top)}` }));
+const DEFAULT_MODE = '1v1';
+const DEFAULT_TOP = '5000';
 const ROWS_SHOWN = 100;
 const SORTS = [
   { value: 'rating', label: 'Rating' },
@@ -45,14 +46,13 @@ function SessionLink({ entry, now, finished, check }) {
   );
 }
 
-function QueueTable({ rows, legends, now, finished, check, showServer, showMode }) {
-  const queueText = (entry) => [showServer && serverShort(entry.region), showMode && modeLabel(entry.gameMode)].filter(Boolean).join(' ');
+function QueueTable({ rows, legends, now, finished, check, showServer }) {
   return (
     <table className="w-full table-fixed text-sm">
       <thead>
         <tr className="text-xs text-slate-400">
           <th className="px-2 py-1 text-left font-bold">Player</th>
-          {(showServer || showMode) && <th className="hidden w-24 px-2 py-1 text-left font-bold md:table-cell">Queue</th>}
+          {showServer && <th className="hidden w-40 px-2 py-1 text-left font-bold md:table-cell">Server</th>}
           <th className="hidden w-14 px-2 py-1 text-right font-bold sm:table-cell">Rank</th>
           <th className="w-20 px-2 py-1 text-right font-bold">Rating</th>
           <th className="hidden w-16 px-2 py-1 text-right font-bold sm:table-cell">Change</th>
@@ -72,14 +72,14 @@ function QueueTable({ rows, legends, now, finished, check, showServer, showMode 
               />
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-400">
                 {entry.newPeak && <span className="font-bold text-emerald-300 sm:hidden">New peak</span>}
-                {queueText(entry) && <span className="md:hidden">{queueText(entry)}</span>}
+                {showServer && <ServerLabel code={entry.region} className="md:hidden" />}
                 {entry.rank != null && <span className="sm:hidden">#{entry.rank}</span>}
                 {entry.tier && <span className="hidden sm:inline">{entry.tier}</span>}
                 <span className="tabular-nums sm:hidden" title={countedNote(entry)}>{record(entry)}</span>
               </div>
             </td>
-            {(showServer || showMode) && (
-              <td className="hidden px-2 py-1.5 text-slate-300 md:table-cell" title={serverName(entry.region)}>{queueText(entry)}</td>
+            {showServer && (
+              <td className="hidden px-2 py-1.5 text-slate-300 md:table-cell"><ServerLabel code={entry.region} /></td>
             )}
             <td className="hidden px-2 py-1.5 text-right tabular-nums text-slate-300 sm:table-cell">{entry.rank != null ? `#${entry.rank}` : '–'}</td>
             <td className="px-2 py-1.5 text-right">
@@ -96,10 +96,9 @@ function QueueTable({ rows, legends, now, finished, check, showServer, showMode 
   );
 }
 
-function QueueCard({ entry, legends, now, check, showServer, showMode }) {
+function QueueCard({ entry, legends, now, check, showServer }) {
   const since = sessionSince(entry, check);
   const losses = entry.games != null && entry.wins != null ? entry.games - entry.wins : null;
-  const queue = [showServer && serverShort(entry.region), showMode && modeLabel(entry.gameMode)].filter(Boolean).join(' ');
   const solo = entry.gameMode !== '2v2' || !entry.members?.length;
   return (
     <div className={cx('flex min-w-0 flex-col gap-2 rounded-xl border bg-slate-950/60 p-2', entry.newPeak ? 'border-emerald-500/40' : 'border-slate-800')}>
@@ -126,7 +125,7 @@ function QueueCard({ entry, legends, now, check, showServer, showMode }) {
         )}
         <div className="shrink-0 text-right">
           <div className="font-black tabular-nums text-white">{entry.rank != null ? `#${formatNumber(entry.rank)}` : '–'}</div>
-          {queue && <div className="text-xs text-slate-400" title={serverName(entry.region)}>{queue}</div>}
+          {showServer && <ServerLabel code={entry.region} className="text-xs text-slate-400" />}
         </div>
       </div>
       <div className="flex items-end justify-between gap-2">
@@ -171,7 +170,7 @@ const entryName = (entry) => (entry.gameMode === '2v2' && entry.members?.length
   ? entry.members.map((member) => cleanName(member.name) || `ID ${member.bhid}`).join(' + ')
   : cleanName(entry.name) || `ID ${entry.playerId}`);
 
-const entryQueue = (entry) => `${serverShort(entry.region)} ${modeLabel(entry.gameMode)}`;
+const entryQueue = (entry) => serverName(entry.region);
 
 function Highlights({ active, now, check }) {
   if (!active.length) return null;
@@ -204,11 +203,11 @@ function ShowMore({ total, shown, onClick }) {
 }
 
 export default function RaybotQueue() {
-  const [mode, setMode] = useQueryState('mode', 'all');
+  const [mode, setMode] = useQueryState('mode', DEFAULT_MODE);
   const [server, setServer] = useQueryState('server', 'all');
   const [sort, setSort] = useQueryState('sort', 'rating');
-  const [top, setTop] = useQueryState('top', '500');
-  const topValue = TOP_TABS.some((item) => item.value === top) ? top : '500';
+  const [top, setTop] = useQueryState('top', DEFAULT_TOP);
+  const topValue = TOP_TABS.some((item) => item.value === top) ? top : DEFAULT_TOP;
   const [activeShown, setActiveShown] = useState(ROWS_SHOWN);
   const [finishedShown, setFinishedShown] = useState(ROWS_SHOWN);
   const state = useApi(raybotApi(`/queue/live?top=${topValue}`));
@@ -220,10 +219,10 @@ export default function RaybotQueue() {
     return () => clearInterval(timer);
   }, [retry]);
   const data = state.data;
-  const modeValue = MODE_TABS.some((item) => item.value === mode) ? mode : 'all';
+  const modeValue = MODES.some((item) => item.value === mode) ? mode : DEFAULT_MODE;
   const serverValue = SERVER_TABS.some((item) => item.value === server) ? server : 'all';
   const sortValue = sorters[sort] ? sort : 'rating';
-  const keep = (entry) => (modeValue === 'all' || entry.gameMode === modeValue) && (serverValue === 'all' || entry.region === serverValue);
+  const keep = (entry) => entry.gameMode === modeValue && (serverValue === 'all' || entry.region === serverValue);
   const active = useMemo(() => (data ? data.active.filter(keep).sort(sorters[sortValue]) : []), [data, modeValue, serverValue, sortValue]);
   const finished = useMemo(() => (data ? data.finished.filter(keep).sort(sortValue === 'rating' ? sorters.latest : sorters[sortValue]) : []), [data, modeValue, serverValue, sortValue]);
 
@@ -233,18 +232,18 @@ export default function RaybotQueue() {
   }, [modeValue, serverValue, sortValue, topValue]);
 
   const topLabel = formatNumber(Number(topValue));
-  const modeTabs = MODE_TABS.map((item) => ({
+  const modeTabs = MODES.map((item) => ({
     ...item,
-    count: data ? data.active.filter((entry) => (item.value === 'all' || entry.gameMode === item.value) && (serverValue === 'all' || entry.region === serverValue)).length : undefined,
+    count: data ? data.active.filter((entry) => entry.gameMode === item.value && (serverValue === 'all' || entry.region === serverValue)).length : undefined,
   }));
   const serverTabs = SERVER_TABS.map((item) => ({
     ...item,
-    count: data ? data.active.filter((entry) => (item.value === 'all' || entry.region === item.value) && (modeValue === 'all' || entry.gameMode === modeValue)).length : undefined,
+    count: data ? data.active.filter((entry) => (item.value === 'all' || entry.region === item.value) && entry.gameMode === modeValue).length : undefined,
   }));
 
-  const where = [serverValue === 'all' ? null : serverName(serverValue), modeValue === 'all' ? null : modeLabel(modeValue)].filter(Boolean).join(' ');
+  const where = [serverValue === 'all' ? null : serverName(serverValue), modeLabel(modeValue)].filter(Boolean).join(' ');
   const meta = data ? [`Top ${topLabel} of every server, checked every ${data.checkEveryMinutes} min`, data.updatedAt && `updated ${timeAgo(data.updatedAt, now)}`].filter(Boolean).join(' · ') : undefined;
-  const leaderboard = `/raybot/rankings?mode=${modeValue === 'all' ? '1v1' : modeValue}&server=${serverValue}`;
+  const leaderboard = `/raybot/rankings?mode=${modeValue}&server=${serverValue}`;
 
   return (
     <PageShell>
@@ -271,7 +270,7 @@ export default function RaybotQueue() {
             {active.length ? (
               <div className="grid grid-cols-1 gap-2 p-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {active.slice(0, activeShown).map((entry) => (
-                  <QueueCard key={entry.sessionId} entry={entry} legends={legends} now={now} check={data.checkEveryMinutes} showServer={serverValue === 'all'} showMode={modeValue === 'all'} />
+                  <QueueCard key={entry.sessionId} entry={entry} legends={legends} now={now} check={data.checkEveryMinutes} showServer={serverValue === 'all'} />
                 ))}
               </div>
             ) : (
@@ -282,7 +281,7 @@ export default function RaybotQueue() {
           </Section>
           <Section title={`Finished in the last ${data.finishedWindowHours} hours`} count={formatNumber(finished.length)} headingAs="h2" padded={false}>
             {finished.length ? (
-              <QueueTable rows={finished.slice(0, finishedShown)} legends={legends} now={now} check={data.checkEveryMinutes} finished showServer={serverValue === 'all'} showMode={modeValue === 'all'} />
+              <QueueTable rows={finished.slice(0, finishedShown)} legends={legends} now={now} check={data.checkEveryMinutes} finished showServer={serverValue === 'all'} />
             ) : (
               <EmptyState title="No finished sessions here yet" className="m-3" />
             )}

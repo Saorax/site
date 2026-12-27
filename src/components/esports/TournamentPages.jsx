@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { host } from "../../stuff";
 import { mapName } from "./MatchPages";
 import { gamePicks, hasMatchData, MatchData, matchDataGames } from "./MatchData";
+import { PlayerHistory } from "./PlayerHistory";
 import { AsideBox, DataViewToggle, FilterBar, LinkList, ListTools, ScrollX, SelectInput, Tabs as KitTabs, Toggle, useDataView } from "../ui";
 import { OnNowTile } from "../home/LiveTiles";
 import {
@@ -332,6 +333,7 @@ export function TournamentPage({ tournamentId, heading }) {
     <LegendNameProvider>
       <PageShell back={{ href: "/esports/tournaments", label: "Tournaments" }}>
         <TournamentHeader tournament={tournament} series={data.series} />
+        {events.length > 0 && <PlayerHistory tournamentId={tournament.id} />}
         {events.length === 1
           ? <EventBody eventId={events[0].id} />
           : !events.length
@@ -433,6 +435,7 @@ export function EventPage({ eventId, heading }) {
                 is_online: parentTournament?.is_online, host_name: parentTournament?.host_name,
               }}
             />
+            <PlayerHistory tournamentId={event.tournament_id} eventId={eventId} />
             <EventBody eventId={eventId} preloaded={detail.data} updatedAt={detail.updatedAt} />
           </>
         )}
