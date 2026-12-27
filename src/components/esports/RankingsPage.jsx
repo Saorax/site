@@ -375,19 +375,22 @@ function RankingBoard(props) {
   const current = preset?.current && !customised && type !== "royale";
   const resultsThrough = data?.resultsThrough ?? data?.dataThrough;
   const title = `${typeName} · ${preset?.current ? "Current" : preset?.latest ?? "Rankings"}`;
+  const latestHref = latest?.tournamentId ? `/esports/tournament/${latest.tournamentId}` : null;
+  const latestTitle = latest ? `Open ${latest.tournamentName}` : undefined;
+  const headerImage = latest?.image
+    ? <img src={latest.image} alt="" className="h-16 w-16 rounded-xl object-cover" />
+    : <div className="grid h-16 w-16 place-items-center rounded-xl bg-blue-600 text-2xl font-black text-white">PR</div>;
 
   return (
     <div className="space-y-3">
       <PageHeader
-        title={title}
-        image={latest?.image
-          ? <img src={latest.image} alt="" className="h-16 w-16 rounded-xl object-cover" />
-          : <div className="grid h-16 w-16 place-items-center rounded-xl bg-blue-600 text-2xl font-black text-white">PR</div>}
+        title={latestHref ? <a href={latestHref} title={latestTitle} className="hover:text-blue-300 hover:underline">{title}</a> : title}
+        image={latestHref ? <a href={latestHref} title={latestTitle} aria-hidden="true" tabIndex={-1} className="block rounded-xl transition hover:opacity-80">{headerImage}</a> : headerImage}
         meta={(
           <span className="flex flex-col gap-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-bold">
               <span>{mode === "2" ? "Doubles" : "Singles"} • {regionName(region)}</span>
-              {latest && <span className="min-w-0 truncate">Latest: {latest.tournamentName}</span>}
+              {latest && <span className="min-w-0 truncate">Latest: {latestHref ? <a href={latestHref} className="text-blue-300 hover:text-blue-200 hover:underline">{latest.tournamentName}</a> : latest.tournamentName}</span>}
               {customised && <Badge tone="blue">Custom selection</Badge>}
               {!decay && type !== "royale" && <Badge>No date decay</Badge>}
               {decay && type === "lan" && <Badge>LAN decay</Badge>}
